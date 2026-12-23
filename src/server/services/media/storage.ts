@@ -1,41 +1,30 @@
-import { writeFile, mkdir } from "node:fs/promises";
-import path from "node:path";
 import { randomBytes } from "node:crypto";
 import sharp from "sharp";
-import type { S3Client } from "@aws-sdk/client-s3"; // type-only: erased at runtime, keeps the SDK lazy
-import { serverEnv } from "@/config/env";
-import { IMAGE_MIME, VIDEO_MIME, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from "@/features/media/constants";
+import { prisma as db } from "@/server/db/prisma";
+import {
+  IMAGE_MIME,
+  VIDEO_MIME,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  MAX_TOTAL_MEDIA_BYTES,
+} from "@/features/media/constants";
 
 /**
- * Media storage with two interchangeable backends behind one interface:
+ * Media storage in Postgres, so uploads cost nothing: no object store, no card
+ * on file. Bytes go in `media_objects` and are served by /api/media/[name].
  *
- *  • S3/R2 (production)  — used when the S3_* env is configured. Objects are
- *    written to the bucket and served directly from S3_PUBLIC_URL (a CDN/R2
- *    public domain), so bytes never flow through the app process and the app
- *    can scale horizontally.
- *  • Local filesystem (dev / single-VPS fallback) — files under ./storage/
- *    uploads served by the /api/media/[name] route handler.
- *
- * Callers only see StoredMedia.url; they don't care which backend produced it.
+ * The free database is small, so total media is capped (MAX_TOTAL_MEDIA_BYTES)
+ * to stop uploads from filling it and blocking every other write.
  *
  * Security: images are decoded + re-encoded through sharp (magic-byte
  * validation + EXIF strip); size and MIME allow-lists are enforced before we
  * touch the bytes.
  */
-export const UPLOAD_DIR = path.join(process.cwd(), "storage", "uploads");
 const PUBLIC_PREFIX = "/api/media";
-const S3_KEY_PREFIX = "uploads";
 
-/**
- * True when `url` looks like an object we just wrote — either the local
- * `/api/media/<name>` path or `<S3_PUBLIC_URL>/uploads/<name>` on the S3
- * backend. Used by mutations that accept a media URL from the client to reject
- * arbitrary off-site URLs.
- */
+/** True when `url` is one of our own media paths. Rejects off-site URLs. */
 export function isTrustedMediaUrl(url: string): boolean {
-  if (url.startsWith(`${PUBLIC_PREFIX}/`)) return true;
-  const cfg = s3Config();
-  return cfg !== null && url.startsWith(`${cfg.publicUrl}/${S3_KEY_PREFIX}/`);
+  return url.startsWith(`${PUBLIC_PREFIX}/`);
 }
 
 export interface StoredMedia {
@@ -46,78 +35,24 @@ export interface StoredMedia {
   thumbnailUrl?: string;
 }
 
-export type UploadError = "UNSUPPORTED_TYPE" | "TOO_LARGE" | "INVALID_FILE";
-
-// ---- S3 / R2 backend (lazy: only touched when configured) -----------------
-
-interface S3Config {
-  endpoint?: string;
-  region: string;
-  bucket: string;
-  accessKeyId: string;
-  secretAccessKey: string;
-  publicUrl: string;
-}
-
-function s3Config(): S3Config | null {
-  const { S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_PUBLIC_URL } = serverEnv;
-  if (!S3_BUCKET || !S3_ACCESS_KEY_ID || !S3_SECRET_ACCESS_KEY || !S3_PUBLIC_URL) return null;
-  return {
-    endpoint: serverEnv.S3_ENDPOINT, // set for R2/MinIO; omit for real AWS
-    region: serverEnv.S3_REGION ?? "auto",
-    bucket: S3_BUCKET,
-    accessKeyId: S3_ACCESS_KEY_ID,
-    secretAccessKey: S3_SECRET_ACCESS_KEY,
-    publicUrl: S3_PUBLIC_URL.replace(/\/$/, ""),
-  };
-}
-
-// Cache the client across requests within a process.
-let s3Singleton: S3Client | null = null;
-async function getS3(cfg: S3Config) {
-  if (s3Singleton) return s3Singleton;
-  const { S3Client } = await import("@aws-sdk/client-s3");
-  s3Singleton = new S3Client({
-    region: cfg.region,
-    endpoint: cfg.endpoint,
-    forcePathStyle: !!cfg.endpoint, // R2/MinIO need path-style addressing
-    credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey },
-  });
-  return s3Singleton;
-}
-
-async function persistS3(cfg: S3Config, name: string, data: Buffer, contentType: string): Promise<string> {
-  const { PutObjectCommand } = await import("@aws-sdk/client-s3");
-  const s3 = await getS3(cfg);
-  const key = `${S3_KEY_PREFIX}/${name}`;
-  await s3.send(
-    new PutObjectCommand({
-      Bucket: cfg.bucket,
-      Key: key,
-      Body: data,
-      ContentType: contentType,
-      CacheControl: "public, max-age=31536000, immutable",
-    }),
-  );
-  return `${cfg.publicUrl}/${key}`;
-}
-
-// ---- filename + backend-selecting persist ---------------------------------
+export type UploadError = "UNSUPPORTED_TYPE" | "TOO_LARGE" | "INVALID_FILE" | "STORAGE_FULL";
 
 function filename(ext: string): string {
   return `${Date.now().toString(36)}_${randomBytes(9).toString("hex")}.${ext}`;
 }
 
-async function persistLocal(name: string, data: Buffer): Promise<string> {
-  await mkdir(UPLOAD_DIR, { recursive: true });
-  await writeFile(path.join(UPLOAD_DIR, name), data);
-  return `${PUBLIC_PREFIX}/${name}`;
-}
+class StorageFullError extends Error {}
 
-/** Write bytes to whichever backend is configured; returns the public URL. */
+/** Save the bytes and return the public URL. */
 async function persist(name: string, data: Buffer, contentType: string): Promise<string> {
-  const cfg = s3Config();
-  return cfg ? persistS3(cfg, name, data, contentType) : persistLocal(name, data);
+  const used = await db.mediaObject.aggregate({ _sum: { size: true } });
+  if ((used._sum.size ?? 0) + data.byteLength > MAX_TOTAL_MEDIA_BYTES) throw new StorageFullError();
+
+  await db.mediaObject.create({
+    data: { name, contentType, size: data.byteLength, data: new Uint8Array(data) },
+    select: { name: true }, // don't read the bytes straight back
+  });
+  return `${PUBLIC_PREFIX}/${name}`;
 }
 
 async function storeImage(buffer: Buffer): Promise<StoredMedia> {
@@ -158,7 +93,9 @@ export async function storeUpload(
   try {
     const media = isImage ? await storeImage(buffer) : await storeVideo(buffer, mime);
     return { ok: true, media };
-  } catch {
+  } catch (err) {
+    if (err instanceof StorageFullError) return { ok: false, error: "STORAGE_FULL" };
+    console.error("[media] upload failed", err);
     return { ok: false, error: "INVALID_FILE" };
   }
 }

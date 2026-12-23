@@ -1307,3 +1307,15 @@ model AuditLog {
   @@index([targetType, targetId])
   @@map("audit_logs")
 }
+
+// Uploaded images and video. Kept in Postgres so media needs no paid object
+// store. Total size is capped in services/media/storage.ts.
+model MediaObject {
+  name        String   @id // "<random>.<ext>", served at /api/media/<name>
+  contentType String
+  size        Int
+  data        Bytes
+  createdAt   DateTime @default(now())
+
+  @@map("media_objects")
+}

@@ -15,6 +15,7 @@ const ERROR_STATUS: Record<string, number> = {
   UNSUPPORTED_TYPE: 415,
   TOO_LARGE: 413,
   INVALID_FILE: 400,
+  STORAGE_FULL: 507,
 };
 
 /**
@@ -103,6 +104,7 @@ export async function POST(req: Request) {
       UNSUPPORTED_TYPE: "That file type isn't supported.",
       TOO_LARGE: "That file is too large.",
       INVALID_FILE: "That file couldn't be processed.",
+      STORAGE_FULL: "Media storage is full.",
     };
     return NextResponse.json({ error: messages[result.error] }, { status: ERROR_STATUS[result.error] ?? 400 });
   }

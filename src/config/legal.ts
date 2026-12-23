@@ -46,10 +46,10 @@ export const legal = {
    * provisioned — an inaccurate list is worse than none.
    */
   processors: [
-    { name: "Railway", purpose: "Application hosting", data: "All request data in transit" },
-    { name: "Neon", purpose: "Managed PostgreSQL database", data: "Account, profile, posts, messages" },
+    { name: "Render", purpose: "Application hosting", data: "All request data in transit" },
+    { name: "Neon", purpose: "Managed PostgreSQL database", data: "Account, profile, posts, messages, uploaded images and video" },
     { name: "Upstash", purpose: "Redis — sessions, rate limits, realtime", data: "Session identifiers, presence" },
-    { name: "Cloudflare", purpose: "DNS, CDN, R2 object storage", data: "Uploaded images and video, request metadata" },
+    { name: "Cloudflare", purpose: "DNS", data: "Domain name lookups" },
     { name: "Resend", purpose: "Transactional email (password reset)", data: "Email address" },
     { name: "Sentry", purpose: "Error monitoring", data: "Error traces, which may include IP address" },
   ],

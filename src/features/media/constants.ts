@@ -16,7 +16,9 @@ export const VIDEO_MIME: Record<string, string> = {
 };
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
-export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
+export const MAX_VIDEO_BYTES = 10 * 1024 * 1024; // 10 MB
+/** All uploads together. Keeps media inside the free database's storage. */
+export const MAX_TOTAL_MEDIA_BYTES = 300 * 1024 * 1024; // 300 MB
 
 export const MAX_IMAGES_PER_POST = 6;
 

@@ -12,7 +12,6 @@ import { z } from "zod";
 // Coerce "" -> undefined so `.optional()` (and .url()/.email()) behave sanely.
 const emptyToUndefined = (v: unknown) => (v === "" ? undefined : v);
 const optionalStr = z.preprocess(emptyToUndefined, z.string().optional());
-const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
 
 const serverSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -61,12 +60,6 @@ const serverSchema = z.object({
   EMAIL_PROVIDER: z.enum(["resend", "console"]).default("console"),
   RESEND_API_KEY: optionalStr,
 
-  S3_ENDPOINT: optionalStr,
-  S3_REGION: optionalStr,
-  S3_BUCKET: optionalStr,
-  S3_ACCESS_KEY_ID: optionalStr,
-  S3_SECRET_ACCESS_KEY: optionalStr,
-  S3_PUBLIC_URL: optionalUrl,
 
   SENTRY_DSN: optionalStr,
 })

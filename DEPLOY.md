@@ -13,7 +13,7 @@ gates every push on typecheck · lint · build.
 ## 0. Free hosting — Render (replaces Railway)
 
 Everything runs on free tiers: **Render** (web, [render.yaml](render.yaml)),
-**Neon** (Postgres), **Upstash** (Redis), **Cloudflare R2** (media), **Resend** (email).
+**Neon** (Postgres, including uploaded media), **Upstash** (Redis), **Resend** (email).
 
 Free-tier constraints and how they're handled:
 - **Sleeps after 15 min idle** → [keep-awake.yml](.github/workflows/keep-awake.yml)
@@ -24,12 +24,13 @@ Free-tier constraints and how they're handled:
 - **512 MB RAM** → `NODE_OPTIONS=--max-old-space-size=384` in `render.yaml`.
 - **No pre-deploy command on free** → run migrations yourself (§3) before pushing
   code that needs them.
-- **No persistent disk** → media must go to R2 (`S3_*` set).
+- **No persistent disk** → media is stored in Postgres, capped at 300 MB in total
+  and 10 MB per file (`src/features/media/constants.ts`).
 
 Cutover:
 1. Render → **New → Blueprint** → pick this repo. It reads `render.yaml` and asks
    for every `sync: false` secret: copy the current values from Railway's
-   Variables tab (same Neon/Upstash/R2/Resend credentials, nothing to re-provision).
+   Variables tab (same Neon/Upstash/Resend credentials, nothing to re-provision).
 2. Wait for the first deploy, then check `https://<service>.onrender.com/api/health` returns `200`.
 3. Render → Settings → **Custom Domains** → add `tedis.uk` (and `www`), then
    update the DNS records at your registrar/Cloudflare to what Render shows.
@@ -54,7 +55,6 @@ The app **fails fast on boot** if any of these are missing/invalid (`src/config/
 | `WEBAUTHN_ORIGIN` | `https://tedis.uk` | Must match APP_URL |
 
 **Optional (features activate when set):**
-- Media → R2/S3: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_URL` (blank = local disk).
 - Error tracking: `SENTRY_DSN` (server), `NEXT_PUBLIC_SENTRY_DSN` (client).
 - Email: `EMAIL_PROVIDER`, `RESEND_API_KEY`, `EMAIL_FROM`.
 
@@ -121,12 +121,11 @@ Prisma opens a pool **per instance**; Postgres caps total connections (~100 defa
   nosniff are already sent (`next.config.ts`); tRPC mutations enforce same-site
   Origin + CSRF, so no wildcard CORS is needed.
 
-## 6. Media & CDN
+## 6. Media
 
-Local disk is **wiped on redeploy** and can't be shared across instances. For any
-container platform, set the `S3_*` vars (Cloudflare R2 recommended, zero egress)
-and serve `S3_PUBLIC_URL` from a CDN/custom domain. The storage driver switches
-automatically — no code change (`src/server/services/media/storage.ts`).
+Uploads live in the `media_objects` table and are served by `/api/media/[name]`.
+No object store is needed. They count against the database's storage and transfer
+allowances.
 
 ## 7. Admin bootstrap
 
@@ -143,7 +142,6 @@ pnpm tsx scripts/make-admin.ts you@yourdomain.com SUPER_ADMIN
 - [ ] All required env vars set in the host (secrets generated fresh, not reused from dev)
 - [ ] `DATABASE_URL` has a pooler / `connection_limit`
 - [ ] `pnpm prisma migrate deploy` wired as the release command
-- [ ] `S3_*` set + CDN in front of `S3_PUBLIC_URL` (container hosts)
 - [ ] `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN` set (error tracking)
 - [ ] Health check points at `/api/health`
 - [ ] First Super Admin promoted

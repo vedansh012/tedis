@@ -4,6 +4,7 @@ import { router, publicProcedure, protectedProcedure, protectedMutation } from "
 import { usernameSchema, displayNameSchema } from "@/features/auth/schema";
 import { SESSION_COOKIE } from "@/features/auth/constants";
 import * as profile from "@/server/services/profile/profile.service";
+import { isTrustedMediaUrl } from "@/server/services/media/storage";
 
 export const profileRouter = router({
   byUsername: publicProcedure.input(z.object({ username: z.string() })).query(({ ctx, input }) =>
@@ -39,7 +40,11 @@ export const profileRouter = router({
         bio: z.string().max(600).nullish(),
         location: z.string().max(80).nullish(),
         websiteUrl: z.string().url().nullish().or(z.literal("")),
-        avatarUrl: z.string().url().nullish(),
+        // Uploads are relative /api/media paths, which .url() alone rejects.
+        avatarUrl: z
+          .string()
+          .refine((v) => isTrustedMediaUrl(v) || z.string().url().safeParse(v).success, "Invalid avatar URL.")
+          .nullish(),
       }),
     )
     .mutation(async ({ ctx, input }) => {

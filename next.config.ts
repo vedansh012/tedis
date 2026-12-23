@@ -18,7 +18,7 @@ const nextConfig: NextConfig = {
    */
   outputFileTracingRoot: path.join(__dirname),
   // Prisma & other server-only packages must not be bundled into RSC output.
-  serverExternalPackages: ["@prisma/client", "argon2", "ioredis", "sharp", "@aws-sdk/client-s3"],
+  serverExternalPackages: ["@prisma/client", "argon2", "ioredis", "sharp"],
   // Off for now: enabling it forces every <Link href> to be a known route.
   // Next 15.5 moved this flag out of `experimental`.
   typedRoutes: false,

@@ -429,7 +429,7 @@ async function assertPostOwner(postId: string, userId: string) {
 /**
  * Author edits the body of their post. Only body is editable for now — media,
  * project, interest and Git repo attachments stay as-created, because
- * replacing media in place has enough failure modes (dangling R2 objects,
+ * replacing media in place has enough failure modes (orphaned media rows,
  * mid-upload states) to deserve its own flow.
  */
 export async function updatePost(postId: string, userId: string, body: string) {
